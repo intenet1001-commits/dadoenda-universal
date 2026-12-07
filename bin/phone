@@ -1,0 +1,31 @@
+#!/bin/zsh
+# phone — 테스트폰 도구 실행기. 파이썬 작업 환경(~/.cache/phone-test/venv)이 없으면 시스템 파이썬으로
+# 연결 준비(phone onboard)·이 맥에 설치(phone setup)·페이지·번호 프로필(profiles·profile·pw)·기기 정보(device·skill)만 먼저 돌 수 있다.
+# 작업 환경은 pip까지 끝났다는 표시(venv/.phone-ok)가 있어야 쓴다. 반쯤 만든 환경이면 다시 만든다.
+ROOT="${0:A:h:h}"
+[[ "${PHONE_UNIVERSAL_SETUP:-}" == 1 ]] && export PYTHONDONTWRITEBYTECODE=1
+VENV="$HOME/.cache/phone-test/venv"
+PY="$VENV/bin/python"
+if [[ ! -f "$VENV/.phone-ok" ]]; then
+  if [[ -x "$PY" ]] && "$PY" -c 'import numpy, PIL, pymobiledevice3' >/dev/null 2>&1; then
+    print -- "$(date '+%Y-%m-%d %H:%M:%S') (이미 있던 환경 확인)" > "$VENV/.phone-ok" 2>/dev/null   # 예전에 다 만든 환경
+  else
+    PY=/usr/bin/python3
+    case "$1" in onboard|setup|page|status|profiles|profile|pw|guide|device|skill|"") NEED_VENV= ;; *) NEED_VENV=1 ;; esac
+    if [[ -n "$NEED_VENV" ]]; then
+      echo "파이썬 작업 환경이 없거나 덜 만들어져 먼저 만듭니다(1~3분)…"
+      PYTHONPATH="$ROOT" "$PY" -c 'import sys
+from phone import onboard
+m = onboard.f_venv()
+print(m)
+sys.exit(0 if m == "설치함" else 1)' || exit 1
+      PY="$VENV/bin/python"
+    fi
+  fi
+fi
+# 지금 폴더에 다른 phone 폴더가 있어도 이 도구의 코드를 쓰도록 ROOT를 맨 앞에 두고 실행한다.
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -c 'import runpy, sys
+root = sys.argv.pop(1)
+sys.path[:] = [root] + [p for p in sys.path if p not in ("", ".", root)]
+sys.argv[0] = "phone"
+runpy.run_module("phone", run_name="__main__", alter_sys=True)' "$ROOT" "$@"

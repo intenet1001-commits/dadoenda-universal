@@ -1,0 +1,110 @@
+"""Universal 대시보드가 쓰는 연결 준비 서버를 설치나 실기기 없이 확인한다."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from phone import onboard
+
+
+SERVER = """
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from phone import onboard, term, web
+
+directory = Path(os.environ["PHONE_SETUP_READY_FILE"]).parent
+onboard.STATUS = str(directory / "onboard.json")
+onboard.PREFS = str(directory / "prefs.json")
+onboard.run_checks = lambda **kw: None
+onboard.fix_all = lambda **kw: (directory / "fixed").write_text(",".join(kw["groups"]))
+term.start = lambda *args: SimpleNamespace(info=lambda: {"args": args})
+web.serve(port=0, open_browser=False, tab="setup")
+"""
+
+
+class UniversalOnboardingTest(unittest.TestCase):
+    def test_android_usb_diagnosis_distinguishes_enumeration_and_authorization(self):
+        with mock.patch.object(onboard, "UNIVERSAL", True), \
+                mock.patch.object(onboard, "_chosen_serial", return_value=None):
+            with mock.patch.object(onboard, "_adb_state", return_value=("none", [])):
+                for usb, message in (
+                    ([{"idVendor": 0x05AC, "USB Product Name": "iPhone"}], "감지하지 못했습니다"),
+                    ([{"idVendor": 0x04E8, "USB Product Name": "Galaxy"}], "ADB 목록에는 없습니다"),
+                ):
+                    with mock.patch.object(onboard.subprocess, "run", return_value=mock.Mock(stdout=plistlib.dumps(usb))):
+                        self.assertIn(message, onboard.c_android()[1])
+            with mock.patch.object(onboard, "_adb_state", return_value=("unauthorized", [])):
+                with mock.patch.object(onboard, "android_usb_present") as probe:
+                    self.assertIn("USB 디버깅 허용", onboard.c_android()[1])
+                    probe.assert_not_called()
+
+    def test_embedded_server_shares_setup_without_exposing_profiles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            ready = directory / "ready"
+            proc = subprocess.Popen([sys.executable, "-c", SERVER], stdin=subprocess.PIPE,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env={**os.environ, "PHONE_UNIVERSAL_SETUP": "1",
+                                         "PHONE_SETUP_READY_FILE": str(ready), "PHONE_LOG_DIR": temporary})
+            try:
+                self.wait_for(ready.exists)
+                location = urlsplit(ready.read_text())
+                base = f"http://127.0.0.1:{location.port}"
+
+                def request(path, body=None, token=True):
+                    url = base + path + ("?" + location.query if token else "")
+                    data = json.dumps(body).encode() if body is not None else None
+                    with urlopen(Request(url, data=data), timeout=3) as response:
+                        return response.read()
+
+                self.assertIn(b'universal-setup', request("/"))
+                state = json.loads(request("/api/state"))
+                self.assertNotIn("profiles", state)
+                self.assertIn("둘 다", [p["device"] for p in state["prompts"]])
+                for method, body, token, code in [
+                    ("/api/state", None, False, 403),
+                    ("/api/profiles/export", None, True, 404),
+                    ("/api/profile", {}, True, 404),
+                    ("/api/fix-all", {}, True, 400)
+                ]:
+                    with self.assertRaises(HTTPError) as failure:
+                        request(method, body, token)
+                    self.assertEqual(failure.exception.code, code)
+
+                request("/api/prefs", {"phones": "안드로이드"})
+                self.assertTrue(json.loads(request("/api/fix-all", {}))["ok"])
+                self.wait_for((directory / "fixed").exists)
+                self.assertEqual((directory / "fixed").read_text(), "맥,안드로이드")
+                self.wait_for(lambda: not json.loads(request("/api/state"))["checking"])
+                terminal = json.loads(request("/api/term/start", {
+                    "agent": "codex", "device": "안드로이드", "bypass": True
+                }))
+                self.assertEqual(terminal["term"]["args"][:3], ["codex", "안드로이드", False])
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=4)
+                    raise
+            self.assertEqual(proc.returncode, 0)
+            self.assertFalse(ready.exists())
+
+    def wait_for(self, condition):
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            if condition():
+                return
+            time.sleep(0.025)
+        self.fail("Timed out waiting for the onboarding server")
