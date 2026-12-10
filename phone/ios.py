@@ -242,6 +242,9 @@ def pick(device=None):
     from . import config
     explicit = device or _TARGET["id"] or os.environ.get("PHONE_IOS_DEVICE")
     want = explicit or config.load().get("iphone")
+    if os.environ.get("PHONE_UNIVERSAL_SETUP") == "1":
+        # A setup step can run after the user unplugs or replaces a phone.
+        return _pick(want, strict=True, require_choice=True, exact_id=not explicit)
     key = f"{want or ''}|{bool(explicit)}"
     hit = _PICKED.get(key)
     if hit and time.monotonic() - hit[0] < PICK_TTL:
@@ -254,7 +257,7 @@ def pick(device=None):
 NOTE = {"msg": ""}      # 여러 대 중 하나를 저절로 골랐을 때 한 줄 안내(cli가 한 번 찍는다)
 
 
-def _pick(want, strict=True):
+def _pick(want, strict=True, require_choice=False, exact_id=False):
     """strict: 이번 명령에서 콕 집은 폰(인자·PHONE_IOS_DEVICE)은 꼭 그 폰.
     `phone use iphone`으로 정해 둔 폰이 빠져 있으면 꽂힌 다른 아이폰으로 한다(정해 둔 값은 그대로 둔다).
     USB 아이폰이 여러 대면 정해 둔 폰 → 없으면 첫 번째를 쓰고 NOTE로 알린다(2026-11-26: 2~3대 넘어도 멈추지 않게)."""
@@ -262,7 +265,7 @@ def _pick(want, strict=True):
     wired = [d for d in ds if d["transport"] == "wired"]
     NOTE["msg"] = ""
     if want:
-        d = find_device(want, ds)
+        d = next((phone for phone in ds if phone["id"] == want), None) if exact_id else find_device(want, ds)
         if d and d["transport"] == "wired":
             return d
         if strict:
@@ -272,6 +275,8 @@ def _pick(want, strict=True):
             raise SystemExit(f"테스트 아이폰({label(d)})이 USB로 연결돼 있지 않습니다. 케이블을 꽂아 주세요")
     if not wired:
         raise SystemExit("USB로 연결된 아이폰이 없습니다. 케이블을 꽂고 폰에서 '이 컴퓨터를 신뢰'를 누르세요")
+    if require_choice and len(wired) > 1:
+        raise SystemExit("USB 아이폰이 여러 대 연결돼 있습니다. 연결 준비 화면에서 준비할 아이폰을 선택하세요")
     d = wired[0]
     if want:
         NOTE["msg"] = f"정해 둔 아이폰이 꽂혀 있지 않아 연결된 {label(d)}로 합니다"

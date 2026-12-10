@@ -309,7 +309,7 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
                 busy["check"] = False
             raise
 
-    def use_device(what, no, label):
+    def use_device(what, no, label, key):
         """페이지에서 고른 테스트폰을 저장한다(`phone use`와 같은 설정). 목록이 바뀌었으면 다시 고르게 한다."""
         from . import config
         if what not in ("iphone", "android"):
@@ -320,7 +320,8 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
             raise ValueError("번호가 필요합니다")
         items = onboard.iphone_choices() if what == "iphone" else onboard.android_choices()
         hit = next((x for x in items if x[0] == no), None)
-        if not hit or (label and hit[1] != label):
+        if (not hit or (label and hit[1] != label)
+                or (onboard.UNIVERSAL and key != onboard._choice_list([hit])[0]["key"])):
             return {"ok": False, "error": "연결된 폰 목록이 바뀌었습니다. '다시 확인'을 누른 뒤 다시 골라 주세요"}
         if what == "iphone":
             d = hit[2]
@@ -330,8 +331,10 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
             config.save(android=hit[2])
             onboard._pin_serial()                 # 설정에서 옮겨 적은 값으로(나중에 `phone use android`로 바꿔도 따른다)
             group = "안드로이드"
-        runlog.event(f"테스트폰 고름: {group} {no}번")
+        runlog.event(f"기기 선택: {group} {no}번")
         threading.Thread(target=refresh, kwargs={"groups": [group]}, daemon=True).start()
+        if onboard.UNIVERSAL:
+            return {"ok": True, "msg": f"연결 준비 기기: {hit[1]}"}
         return {"ok": True, "msg": f"테스트{'할 아이폰' if what == 'iphone' else '할 안드로이드'}: {hit[1]}"}
 
     class H(BaseHTTPRequestHandler):
@@ -529,8 +532,9 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
                         agent.set_engine(data["engine"])
                         msg.append("기본 엔진: " + ("Jev API" if data["engine"] == "jev" else "Claude(기존)"))
                     return self._json({"ok": True, "msg": " · ".join(msg) or "바뀐 것 없음", "jev": jev_info(now=True)})
-                if path == "/api/use":                # 여러 대 꽂혔을 때 테스트할 폰 고르기(번호·이름표만 오간다)
-                    return self._json(use_device(str(data.get("what", "")), data.get("no"), str(data.get("label", ""))))
+                if path == "/api/use":                # 표시 번호와 이름표, 유니버셜에서는 기기 확인용 키도 보낸다
+                    return self._json(use_device(str(data.get("what", "")), data.get("no"), str(data.get("label", "")),
+                                                 str(data.get("key", ""))))
                 if path == "/api/wda/renew":         # 무료 계정 7일: 서명을 새로 받아 다시 설치
                     if busy["check"]:
                         return self._json({"ok": False, "error": "다른 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요"}, 409)

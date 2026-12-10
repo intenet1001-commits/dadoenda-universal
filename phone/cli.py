@@ -76,6 +76,10 @@ _NOTES = {"android": "", "shown": set()}
 
 def _setup_env():
     """안드로이드가 여러 대거나 정해 둔 폰이 빠져 있어도 쓸 폰 하나를 ANDROID_SERIAL로 정한다(사람이 정해 둔 값은 바꾸지 않음)."""
+    if os.environ.get("PHONE_UNIVERSAL_SETUP") == "1":
+        from . import onboard
+        onboard._pin_serial()
+        return
     from . import config
     c = config.load()
     if os.environ.get("ANDROID_SERIAL"):
