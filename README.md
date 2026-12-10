@@ -9,6 +9,10 @@ open "다된다 유니버셜/dist/다된다 유니버셜.app"
 
 [지원 기능과 준비 환경](다된다%20유니버셜/README.md)
 
+## Windows
+
+[다된다 유니버셜 Windows 빌드 및 연결 방법](Windows/README.md)
+
 ## 테스트
 
 ```sh

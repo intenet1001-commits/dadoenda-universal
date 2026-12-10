@@ -18,15 +18,24 @@ from phone import onboard
 
 SERVER = """
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+if os.name == "nt":
+    # This fixture checks the web routes. The terminal itself requires a POSIX PTY.
+    sys.modules["phone.term"] = SimpleNamespace(
+        current=lambda: None, guide_request=lambda: None, stop=lambda: None,
+        DEVICES={"안드로이드": ["안드로이드"]}, AGENTS={"codex": "Codex"},
+    )
+
 from phone import onboard, term, web
 
 directory = Path(os.environ["PHONE_SETUP_READY_FILE"]).parent
 onboard.STATUS = str(directory / "onboard.json")
 onboard.PREFS = str(directory / "prefs.json")
 onboard.run_checks = lambda **kw: None
-onboard.fix_all = lambda **kw: (directory / "fixed").write_text(",".join(kw["groups"]))
+onboard.fix_all = lambda **kw: (directory / "fixed").write_text(",".join(kw["groups"]), encoding="utf-8")
 term.start = lambda *args: SimpleNamespace(info=lambda: {"args": args})
 web.serve(port=0, open_browser=False, tab="setup")
 """
@@ -55,9 +64,10 @@ class UniversalOnboardingTest(unittest.TestCase):
             proc = subprocess.Popen([sys.executable, "-c", SERVER], stdin=subprocess.PIPE,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     env={**os.environ, "PHONE_UNIVERSAL_SETUP": "1",
-                                         "PHONE_SETUP_READY_FILE": str(ready), "PHONE_LOG_DIR": temporary})
+                                         "PHONE_SETUP_READY_FILE": str(ready), "PHONE_LOG_DIR": temporary,
+                                         "PYTHONIOENCODING": "utf-8"})
             try:
-                self.wait_for(ready.exists)
+                self.wait_for(lambda: ready.exists() and ready.read_text())
                 location = urlsplit(ready.read_text())
                 base = f"http://127.0.0.1:{location.port}"
 
@@ -83,8 +93,8 @@ class UniversalOnboardingTest(unittest.TestCase):
 
                 request("/api/prefs", {"phones": "안드로이드"})
                 self.assertTrue(json.loads(request("/api/fix-all", {}))["ok"])
-                self.wait_for((directory / "fixed").exists)
-                self.assertEqual((directory / "fixed").read_text(), "맥,안드로이드")
+                self.wait_for(lambda: (directory / "fixed").exists() and (directory / "fixed").read_text(encoding="utf-8"))
+                self.assertEqual((directory / "fixed").read_text(encoding="utf-8"), "맥,안드로이드")
                 self.wait_for(lambda: not json.loads(request("/api/state"))["checking"])
                 terminal = json.loads(request("/api/term/start", {
                     "agent": "codex", "device": "안드로이드", "bypass": True
