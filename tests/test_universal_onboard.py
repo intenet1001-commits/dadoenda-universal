@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from phone import onboard
+from phone import cli, ios, onboard
 
 
 SERVER = """
@@ -29,19 +29,64 @@ if os.name == "nt":
         DEVICES={"안드로이드": ["안드로이드"]}, AGENTS={"codex": "Codex"},
     )
 
-from phone import onboard, term, web
+from phone import config, onboard, term, web
 
 directory = Path(os.environ["PHONE_SETUP_READY_FILE"]).parent
 onboard.STATUS = str(directory / "onboard.json")
 onboard.PREFS = str(directory / "prefs.json")
+config.PATH = str(directory / "config.json")
 onboard.run_checks = lambda **kw: None
 onboard.fix_all = lambda **kw: (directory / "fixed").write_text(",".join(kw["groups"]), encoding="utf-8")
 term.start = lambda *args: SimpleNamespace(info=lambda: {"args": args})
+phones = [{"id": "first-id", "name": "First"}, {"id": "second-id", "name": "Second"}]
+def choices():
+    current = reversed(phones) if (directory / "reorder").exists() else phones
+    return [(i, "iPhone · iOS 26", phone) for i, phone in enumerate(current, 1)]
+onboard.iphone_choices = choices
+onboard.save([{"id": "iphone", "group": "아이폰", "ok": False, "pick": "iphone",
+               "choices": onboard._choice_list(choices())}])
 web.serve(port=0, open_browser=False, tab="setup")
 """
 
 
 class UniversalOnboardingTest(unittest.TestCase):
+    def test_iphone_setup_requires_choice_and_keeps_the_selected_target(self):
+        first = {"id": "first", "udid": "udid-1", "name": "second", "model": "iPhone", "transport": "wired"}
+        second = {"id": "second", "udid": "udid-2", "name": "Second", "model": "iPhone", "transport": "wired"}
+        with mock.patch.dict(os.environ, {"PHONE_UNIVERSAL_SETUP": "1", "PHONE_IOS_DEVICE": ""}), \
+                mock.patch.object(ios, "devices", return_value=[first, second]) as devices, \
+                mock.patch("phone.config.load", return_value={}) as config:
+            with self.assertRaisesRegex(SystemExit, "여러 대"):
+                ios.pick()
+            config.return_value = {"iphone": "second"}
+            self.assertEqual(ios.pick(), second)
+            devices.return_value = [first]
+            with self.assertRaisesRegex(SystemExit, "연결돼 있지 않습니다"):
+                ios.pick()
+            config.return_value = {}
+            self.assertEqual(ios.pick(), first)
+
+    def test_android_setup_does_not_auto_select_a_different_phone(self):
+        with mock.patch.dict(os.environ, {"PHONE_UNIVERSAL_SETUP": "1"}), \
+                mock.patch("phone.adb.choose") as choose, \
+                mock.patch.object(onboard, "_pin_serial") as pin:
+            cli._setup_env()
+            choose.assert_not_called()
+            pin.assert_called_once_with()
+
+    def test_setup_snapshots_have_distinct_revisions_within_the_same_second(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(onboard, "STATUS", str(Path(temporary) / "status.json")), \
+                mock.patch.object(onboard, "UNIVERSAL", True), \
+                mock.patch.object(onboard.time, "strftime", return_value="2026-12-10 12:00:00"), \
+                mock.patch.object(onboard.time, "time_ns", side_effect=[1, 2]):
+            onboard.save([])
+            first = onboard.load()
+            onboard.save([])
+            second = onboard.load()
+        self.assertEqual(first["at"], second["at"])
+        self.assertNotEqual(first["revision"], second["revision"])
+
     def test_android_usb_diagnosis_distinguishes_enumeration_and_authorization(self):
         with mock.patch.object(onboard, "UNIVERSAL", True), \
                 mock.patch.object(onboard, "_chosen_serial", return_value=None):
@@ -81,6 +126,16 @@ class UniversalOnboardingTest(unittest.TestCase):
                 state = json.loads(request("/api/state"))
                 self.assertNotIn("profiles", state)
                 self.assertIn("둘 다", [p["device"] for p in state["prompts"]])
+                first = state["onboard"]["rows"][0]["choices"][0]
+                self.assertNotIn("first-id", json.dumps(first))
+                selection = {"what": "iphone", **first}
+                self.assertFalse(json.loads(request("/api/use", {**selection, "key": ""}))["ok"])
+                (directory / "reorder").touch()
+                self.assertFalse(json.loads(request("/api/use", selection))["ok"])
+                self.assertFalse((directory / "config.json").exists())
+                (directory / "reorder").unlink()
+                self.assertTrue(json.loads(request("/api/use", selection))["ok"])
+                self.assertEqual(json.loads((directory / "config.json").read_text())["iphone"], "first-id")
                 for method, body, token, code in [
                     ("/api/state", None, False, 403),
                     ("/api/profiles/export", None, True, 404),

@@ -9,6 +9,7 @@
 결과는 ~/.cache/phone-test/onboard.json 에 남고, 로컬 페이지(`phone page`)가 그대로 보여 준다.
 """
 import glob, json, os, platform, re, shlex, shutil, subprocess, threading, time
+from hashlib import sha256
 
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache/phone-test")
@@ -1066,7 +1067,14 @@ def iphone_choices():
 
 
 def _choice_list(items):
-    return [{"no": no, "label": label} for no, label, _ in items]
+    choices = []
+    for no, label, device in items:
+        choice = {"no": no, "label": label}
+        if UNIVERSAL:
+            device_id = device["id"] if isinstance(device, dict) else device
+            choice["key"] = sha256(device_id.encode()).hexdigest()
+        choices.append(choice)
+    return choices
 
 
 def c_android():
@@ -1076,7 +1084,8 @@ def c_android():
         ready = [r for r in rows if r[1] == "device"]
         if not want and len(ready) > 1:        # 여러 대인데 안 정함: 어느 폰인지 고르게 한다
             ch = android_choices()
-            return False, f"안드로이드 폰이 {len(ready)}대 연결돼 있습니다. 아래에서 테스트할 폰을 고르세요", \
+            action = "준비할" if UNIVERSAL else "테스트할"
+            return False, f"안드로이드 폰이 {len(ready)}대 연결돼 있습니다. 아래에서 {action} 폰을 고르세요", \
                 {"choices": _choice_list(ch), "pick": "android"}
         a = _adb_cmd()
         model = sh(a + ["shell", "getprop", "ro.product.model"])[1]
@@ -1104,7 +1113,8 @@ def c_android():
     if want:
         ch = android_choices()
         extra = {"choices": _choice_list(ch), "pick": "android"} if ch else None
-        msg = f"정해 둔 테스트 안드로이드({mask(want)})가 연결돼 있지 않습니다" + \
+        kind = "안드로이드" if UNIVERSAL else "테스트 안드로이드"
+        msg = f"정해 둔 {kind}({mask(want)})가 연결돼 있지 않습니다" + \
             (". 케이블을 확인하거나 아래에서 다른 폰을 고르세요" if ch else "(USB 디버깅을 켜고 케이블 연결)")
         return (False, msg, extra) if extra else (False, msg)
     return False, "안드로이드 폰이 보이지 않습니다(USB 디버깅을 켜고 케이블 연결)"
@@ -1555,17 +1565,19 @@ def c_iphone():
         if not (os.environ.get("PHONE_IOS_DEVICE") or config.load().get("iphone")):
             ch = iphone_choices()
             if len(ch) > 1:                 # 여러 대인데 안 정함: 어느 아이폰인지 고르게 한다
-                return False, f"USB 아이폰이 {len(ch)}대 연결돼 있습니다. 아래에서 테스트할 아이폰을 고르세요", \
+                action = "준비할" if UNIVERSAL else "테스트할"
+                return False, f"USB 아이폰이 {len(ch)}대 연결돼 있습니다. 아래에서 {action} 아이폰을 고르세요", \
                     {"choices": _choice_list(ch), "pick": "iphone"}
         d = ios.pick()
     except SystemExit as e:
         msg = str(e)
         if "찾지 못했습니다" in msg or "연결돼 있지 않습니다" in msg:
             ch = iphone_choices()
+            kind = "아이폰" if UNIVERSAL else "테스트 아이폰"
             if ch:
-                return False, "정해 둔 테스트 아이폰이 연결돼 있지 않습니다. 케이블을 확인하거나 아래에서 고르세요", \
+                return False, f"정해 둔 {kind}이 연결돼 있지 않습니다. 케이블을 확인하거나 아래에서 고르세요", \
                     {"choices": _choice_list(ch), "pick": "iphone"}
-            return False, "정해 둔 테스트 아이폰이 연결돼 있지 않습니다. 케이블로 맥에 꽂아 주세요"
+            return False, f"정해 둔 {kind}이 연결돼 있지 않습니다. 케이블로 맥에 꽂아 주세요"
         return False, msg
     except RuntimeError as e:
         return None, _ios_err(e)
@@ -3177,7 +3189,10 @@ def save(rows):
     os.makedirs(os.path.dirname(STATUS), exist_ok=True)
     tmp = f"{STATUS}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows}, f, ensure_ascii=False, indent=1)
+        data = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows}
+        if UNIVERSAL:
+            data["revision"] = str(time.time_ns())
+        json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, STATUS)
 
 

@@ -1212,17 +1212,20 @@ function renderDevPick(){
   const was = box.dataset.key || "", key = JSON.stringify(rs.map(r => [r.pick, r.choices]));
   if (was === key) return;                         // 고르는 중에 다시 그리지 않는다
   box.dataset.key = key;
+  const purpose = UNIVERSAL ? "준비할" : "테스트할";
   box.innerHTML = rs.map(r => `<form class="card devpick" data-what="${esc(r.pick)}" style="padding:0">
-    <div class="h-head"><h2 style="margin:0 0 2px;font-size:15px">${r.pick === "iphone" ? "어느 아이폰이 테스트폰인가요?" : "어느 안드로이드 폰이 테스트폰인가요?"}</h2>
-      <div class="muted">${esc(r.detail)}. 개인 폰은 고르지 마세요. 나중에 AI에게 “테스트 폰 바꿔줘”라고 하면 다시 고를 수 있습니다.</div></div>
-    <div class="seg" role="radiogroup">${r.choices.map((c, k) => `<label><input type="radio" name="dp" value="${c.no}" data-label="${esc(c.label)}" ${k ? "" : "checked"}><span>${c.no}. ${esc(c.label)}</span></label>`).join("")}</div>
+    <div class="h-head"><h2 style="margin:0 0 2px;font-size:15px">${purpose} ${r.pick === "iphone" ? "아이폰" : "안드로이드 폰"} 선택</h2>
+      <div class="muted">${esc(r.detail)}${UNIVERSAL ? "" : ". 개인 폰은 고르지 마세요. 나중에 AI에게 “테스트 폰 바꿔줘”라고 하면 다시 고를 수 있습니다."}</div></div>
+    <div class="seg" role="radiogroup">${r.choices.map((c, k) => `<label><input type="radio" name="dp" value="${c.no}" data-label="${esc(c.label)}" data-key="${esc(c.key || "")}" ${UNIVERSAL ? "required" : k ? "" : "checked"}><span>${c.no}. ${esc(c.label)}</span></label>`).join("")}</div>
     <div class="foot"><span class="msg"></span><button class="primary">이 폰으로 정하기</button></div></form>`).join("");
 }
 document.addEventListener("submit", e => {
   const f = e.target.closest(".devpick"); if (!f) return; e.preventDefault();
   const c = f.querySelector("[name=dp]:checked"), b = f.querySelector("button"), m = f.querySelector(".msg"); if (!c) return;
   b.disabled = true; b.classList.add("busy"); b.innerHTML = '<span class="spin"></span>정하는 중';
-  api("/api/use", {what: f.dataset.what, no: +c.value, label: c.dataset.label}).then(r => {
+  const choice = {what: f.dataset.what, no: +c.value, label: c.dataset.label};
+  if (UNIVERSAL) choice.key = c.dataset.key;
+  api("/api/use", choice).then(r => {
     m.className = "msg " + (r.ok ? "ok" : "err"); m.textContent = r.ok ? r.msg + " · 다시 확인하는 중" : r.error;
     if (r.ok) setTimeout(load, 1200);
   }, err => { m.className = "msg err"; m.textContent = "정하지 못했습니다: " + err.message; })
@@ -1234,16 +1237,17 @@ document.addEventListener("click", e => {
   jobClosed = null; api("/api/fix", {id: b.dataset.fix}).then(load, load);
 });
 // '다시 확인': 누르면 바로 '확인하는 중', 끝나면 몇 초 동안 '✓ 확인 끝'(빨리 끝나면 눌렀는지 알 수 없었다, 2026-11-26)
-let recheck = null;      // {at: 누른 때, before: 그때의 마지막 확인 시각, done: 끝난 때}
+let recheck = null;
+const checkRevision = () => S?.onboard?.revision || S?.onboard?.at;
 document.addEventListener("click", e => {
   const b = e.target.closest("#recheck"); if (!b) return;
-  recheck = {at: Date.now(), before: S && S.onboard ? S.onboard.at : null, done: 0};
+  recheck = {at: Date.now(), before: checkRevision(), done: 0};
   b.disabled = true; b.classList.add("busy"); b.innerHTML = '<span class="spin"></span>확인하는 중';
   api("/api/check", {}).then(() => setTimeout(load, 600), () => { recheck = null; load(); });
 });
 function recheckState(checking){
   if (!recheck) return "";
-  if (checking || (S.onboard && S.onboard.at === recheck.before && Date.now() - recheck.at < 20000)) return "run";
+  if (checking || (checkRevision() === recheck.before && Date.now() - recheck.at < 20000)) return "run";
   if (!recheck.done) { recheck.done = Date.now(); setTimeout(() => S && renderSetup(), 4200); }
   if (Date.now() - recheck.done < 4000) return "done";
   recheck = null; return "";
