@@ -96,6 +96,19 @@ internal static class WindowsVerification
         var iphonePng = Path.Combine(directory, "iPhone 캡처.png");
         Devices.IPhoneScreen(iphone, iphonePng);
         Require(File.ReadAllBytes(iphonePng).SequenceEqual(Png), "iPhone screenshot bytes.");
+
+        Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", "missing-service");
+        try
+        {
+            var serviceHelp = false;
+            try { Devices.IPhones(); }
+            catch (InvalidOperationException error) { serviceHelp = error.Message.Contains("Apple Devices"); }
+            Require(serviceHelp, "An unavailable Apple USB service should show setup guidance.");
+
+            Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", "empty");
+            Require(Devices.IPhones().Count == 0, "An available service with no iPhone returns no devices.");
+        }
+        finally { Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", null); }
     }
 
     private static int PhoneFixture(string[] args)
@@ -115,10 +128,21 @@ internal static class WindowsVerification
                 Console.OpenStandardOutput().Write(Png, 0, Png.Length);
                 return 0;
             case "usbmux list --usb":
+                if (Environment.GetEnvironmentVariable("FIXTURE_IPHONE_USB") == "missing-service")
+                {
+                    Console.Error.WriteLine("ERROR Failed to connect to usbmuxd socket. Make sure it's running.");
+                    return 1;
+                }
+                if (Environment.GetEnvironmentVariable("FIXTURE_IPHONE_USB") == "empty")
+                {
+                    Console.WriteLine("[]");
+                    return 0;
+                }
                 Console.WriteLine("[{\"Identifier\":\"apple-1\",\"ProductType\":\"iPhone17,1\",\"DeviceName\":\"내 아이폰\"},{\"Identifier\":\"ipad\",\"ProductType\":\"iPad14,3\"}]");
                 return 0;
             case "apps list --udid apple-1":
-                Console.WriteLine("{\"com.apple.camera\":{\"CFBundleDisplayName\":\"카메라\"},\"bad id\":{}}");
+                Console.WriteLine("{\"com.apple.camera\":{\"CFBundleDisplayName\":\"카메라\",\"Metadata\":\""
+                    + new string('x', 2 * 1024 * 1024) + "\"},\"bad id\":{}}");
                 return 0;
         }
         if (args.Length == 6 && string.Join(" ", args.Take(5)) == "developer dvt screenshot --udid apple-1")

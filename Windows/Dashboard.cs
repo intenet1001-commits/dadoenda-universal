@@ -317,10 +317,15 @@ namespace Dadoenda.Windows
         {
             var device = iphoneDevices.SelectedItem as Device;
             if (device == null) return;
-            await Work(iphone, "iPhone 앱 목록을 받는 중...", async delegate {
+            await Work(iphone, "iPhone 앱 목록을 받는 중입니다. iPhone에 신뢰 요청이 뜨면 잠금을 풀고 ‘신뢰’를 누르세요.", async delegate {
                 apps.Clear();
                 ShowApps();
-                apps = await Task.Run(() => Devices.IPhoneApps(device));
+                try { apps = await Task.Run(() => Devices.IPhoneApps(device)); }
+                catch (TimeoutException)
+                {
+                    Report("iPhone 앱 목록 응답이 지연됐습니다. iPhone의 잠금과 컴퓨터 신뢰를 확인한 뒤 앱 목록을 다시 눌러 주세요.");
+                    return;
+                }
                 ShowApps();
                 Report("설치 앱 " + apps.Count + "개");
             });
@@ -380,9 +385,9 @@ namespace Dadoenda.Windows
                 Toolbar(Button("설치 상태 확인", delegate { check(); })),
                 Note("Android  개발자 옵션에서 USB 디버깅을 켜고, 연결할 때 기기의 허용 안내를 확인하세요."),
                 Toolbar(LinkButton("Android Platform-Tools", "https://developer.android.com/tools/releases/platform-tools")),
-                Note("iPhone  Apple의 Windows USB 드라이버와 Python이 필요합니다. 설치 후 USB로 연결하고 신뢰를 확인하세요."),
+                Note("iPhone  Apple Devices가 제공하는 USB 서비스와 Python이 필요합니다. USB로 연결한 뒤 iPhone의 잠금을 풀고 이 컴퓨터를 신뢰하세요."),
                 Toolbar(
-                    LinkButton("Apple 드라이버 안내", "https://support.apple.com/108643"),
+                    LinkButton("Apple 연결 안내", "https://support.apple.com/108643"),
                     LinkButton("Python 다운로드", "https://www.python.org/downloads/windows/")),
                 Toolbar(Button("iPhone 도구 설치 명령 복사", delegate {
                     try { Clipboard.SetText(installCommand); Report(installCommand); }

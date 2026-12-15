@@ -35,7 +35,7 @@ namespace Dadoenda.Windows
 
     internal static class Devices
     {
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         private static readonly byte[] Png = { 137, 80, 78, 71, 13, 10, 26, 10 };
 
         public static string AdbPath()
@@ -138,7 +138,17 @@ namespace Dadoenda.Windows
 
         public static List<Device> IPhones()
         {
-            return ParseIPhones(ReadText(Run(IPhoneTool(), 25, "usbmux", "list", "--usb")));
+            try
+            {
+                return ParseIPhones(ReadText(Run(IPhoneTool(), 25, "usbmux", "list", "--usb")));
+            }
+            catch (InvalidOperationException error)
+            {
+                if (error.Message.IndexOf("Failed to connect to usbmuxd socket", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw;
+                throw new InvalidOperationException(
+                    "Apple USB 서비스에 연결할 수 없습니다. 연결 준비에서 Apple Devices를 설치하거나, Windows 서비스에서 Apple Mobile Device Service가 설치되어 실행 중인지 확인하세요.", error);
+            }
         }
 
         internal static List<Device> ParseIPhones(string output)
