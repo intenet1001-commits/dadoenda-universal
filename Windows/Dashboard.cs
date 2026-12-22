@@ -36,6 +36,8 @@ namespace Dadoenda.Windows
         private List<Shortcut> shortcuts = new List<Shortcut>();
         private List<PhoneApp> apps = new List<PhoneApp>();
         private bool shortcutsReadable = true;
+        // Clearing a list drops its selection without raising SelectedIndexChanged, so callers run these after a clear.
+        private Action shortcutSelectionChanged, androidSelectionChanged, iphoneSelectionChanged, appSelectionChanged;
 
         public Dashboard()
         {
@@ -60,7 +62,9 @@ namespace Dadoenda.Windows
             status.AutoSize = true;
             status.Margin = new Padding(0, 10, 0, 2);
             status.AccessibleName = "작업 상태";
-            Resize += delegate { status.MaximumSize = new Size(Math.Max(400, ClientSize.Width - 45), 0); };
+            Action wrapStatus = delegate { status.MaximumSize = new Size(Math.Max(400, ClientSize.Width - 45), 0); };
+            Resize += delegate { wrapStatus(); };
+            wrapStatus();
             layout.Controls.Add(title, 0, 0);
             layout.Controls.Add(tabs, 0, 1);
             layout.Controls.Add(status, 0, 2);
@@ -151,10 +155,11 @@ namespace Dadoenda.Windows
             var edit = Button("편집", delegate { if (SelectedShortcut >= 0) EditShortcut(SelectedShortcut); });
             var delete = Button("삭제", delegate { DeleteShortcut(); });
             add.Enabled = shortcutsReadable;
-            shortcutList.SelectedIndexChanged += delegate {
+            shortcutSelectionChanged = delegate {
                 open.Enabled = SelectedShortcut >= 0;
                 edit.Enabled = delete.Enabled = shortcutsReadable && open.Enabled;
             };
+            shortcutList.SelectedIndexChanged += delegate { shortcutSelectionChanged(); };
             Shown += delegate { add.Enabled = shortcutsReadable; };
             open.Enabled = edit.Enabled = delete.Enabled = false;
             Stack(tab, Toolbar(add, open, edit, delete), shortcutList);
@@ -172,6 +177,7 @@ namespace Dadoenda.Windows
             foreach (var shortcut in shortcuts)
                 shortcutList.Items.Add(new ListViewItem(new[] { shortcut.Name, shortcut.Kind, shortcut.Address }));
             shortcutList.EndUpdate();
+            shortcutSelectionChanged();
         }
 
         private void OpenShortcut()
@@ -221,10 +227,11 @@ namespace Dadoenda.Windows
             var screen = Button("화면 캡처", async delegate { await AndroidAction("screen"); });
             var buttons = Toolbar(home, back, settings, screen);
             buttons.Enabled = false;
-            androidDevices.SelectedIndexChanged += delegate {
+            androidSelectionChanged = delegate {
                 var device = androidDevices.SelectedItem as Device;
                 buttons.Enabled = device != null && device.Ready;
             };
+            androidDevices.SelectedIndexChanged += delegate { androidSelectionChanged(); };
             Stack(android,
                 Toolbar(androidDevices, Button("새로고침", async delegate { await RefreshAndroid(); })),
                 Note("데이터 케이블로 연결한 뒤 기기에서 USB 디버깅을 허용하세요."),
@@ -237,6 +244,7 @@ namespace Dadoenda.Windows
             await Work(android, "Android 기기 검색 중...", async delegate {
                 var prior = androidDevices.SelectedItem as Device;
                 androidDevices.Items.Clear();
+                androidSelectionChanged();
                 var devices = await Task.Run(() => Devices.Android());
                 SetDevices(androidDevices, devices, prior);
                 Report(devices.Count == 0 ? "연결된 Android 기기가 없습니다." : "Android 기기 " + devices.Count + "대");
@@ -280,12 +288,14 @@ namespace Dadoenda.Windows
                 });
             });
             getApps.Enabled = screenshot.Enabled = open.Enabled = false;
-            iphoneDevices.SelectedIndexChanged += delegate {
+            iphoneSelectionChanged = delegate {
                 apps.Clear();
                 ShowApps();
                 getApps.Enabled = screenshot.Enabled = iphoneDevices.SelectedItem is Device;
             };
-            iphoneApps.SelectedIndexChanged += delegate { open.Enabled = iphoneApps.SelectedItem is PhoneApp; };
+            iphoneDevices.SelectedIndexChanged += delegate { iphoneSelectionChanged(); };
+            appSelectionChanged = delegate { open.Enabled = iphoneApps.SelectedItem is PhoneApp; };
+            iphoneApps.SelectedIndexChanged += delegate { appSelectionChanged(); };
             iphoneApps.AccessibleName = "설치 앱 목록";
             iphoneApps.Dock = DockStyle.Fill;
             appFilter.AccessibleName = "앱 검색";
@@ -305,8 +315,7 @@ namespace Dadoenda.Windows
             await Work(iphone, "iPhone 검색 중...", async delegate {
                 var prior = iphoneDevices.SelectedItem as Device;
                 iphoneDevices.Items.Clear();
-                apps.Clear();
-                ShowApps();
+                iphoneSelectionChanged();
                 var devices = await Task.Run(() => Devices.IPhones());
                 SetDevices(iphoneDevices, devices, prior);
                 Report(devices.Count == 0 ? "USB로 연결하고 신뢰한 iPhone이 없습니다." : "iPhone " + devices.Count + "대");
@@ -341,6 +350,7 @@ namespace Dadoenda.Windows
                     || app.Id.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
                     iphoneApps.Items.Add(app);
             iphoneApps.EndUpdate();
+            appSelectionChanged();
         }
 
         private static void SetDevices(ComboBox selector, List<Device> devices, Device prior)

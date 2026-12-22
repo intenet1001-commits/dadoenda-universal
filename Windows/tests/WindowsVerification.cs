@@ -1,9 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using Dadoenda.Windows;
+using Shortcut = Dadoenda.Windows.Shortcut;
 
 internal static class WindowsVerification
 {
@@ -22,6 +28,7 @@ internal static class WindowsVerification
         throw new InvalidOperationException(description);
     }
 
+    [STAThread]
     public static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
@@ -34,7 +41,8 @@ internal static class WindowsVerification
         {
             CheckShortcuts(directory);
             CheckDevices(directory);
-            Console.WriteLine("PASS Windows shortcuts, USB selection, Android actions, iPhone app list/launch and both PNG paths.");
+            CheckDashboard();
+            Console.WriteLine("PASS Windows shortcuts, USB selection, Android actions, iPhone app list/launch, both PNG paths and dashboard state.");
             return 0;
         }
         catch (Exception error)
@@ -111,12 +119,98 @@ internal static class WindowsVerification
         finally { Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", null); }
     }
 
+    // Runs after CheckDevices, which points PHONE_ADB and PHONE_PMD at the fixture. Never saves shortcuts.
+    private static void CheckDashboard()
+    {
+        using (var form = new Dashboard { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false })
+        {
+            form.Show();
+            var tabs = Controls(form).OfType<TabControl>().Single();
+            var status = Controls(form).OfType<Label>().Single(label => label.AccessibleName == "작업 상태");
+            Call(form, "Report", new string('가', 300));
+            Require(status.Right <= form.ClientSize.Width && tabs.Right <= form.ClientSize.Width,
+                "A long message wraps inside the window before any resize.");
+
+            var list = Controls(form).OfType<ListView>().Single();
+            Field(form, "shortcuts", new List<Shortcut> { new Shortcut { Name = "a", Kind = "웹사이트", Address = "example.com" } });
+            Field(form, "shortcutsReadable", true);
+            Call(form, "ShowShortcuts");
+            list.Items[0].Selected = true;
+            RequireButtons(tabs.TabPages[0], true, "열기", "편집", "삭제");
+            Field(form, "shortcuts", new List<Shortcut>());
+            Call(form, "ShowShortcuts");
+            RequireButtons(tabs.TabPages[0], false, "열기", "편집", "삭제");
+
+            tabs.SelectedIndex = 1;
+            WaitIdle(tabs.TabPages[1]);
+            RequireButtons(tabs.TabPages[1], true, "홈으로", "화면 캡처");
+            Environment.SetEnvironmentVariable("FIXTURE_ANDROID", "empty");
+            try { Finish((Task)Call(form, "RefreshAndroid")); }
+            finally { Environment.SetEnvironmentVariable("FIXTURE_ANDROID", null); }
+            RequireButtons(tabs.TabPages[1], false, "홈으로", "뒤로", "기기 설정", "화면 캡처");
+
+            tabs.SelectedIndex = 2;
+            WaitIdle(tabs.TabPages[2]);
+            Finish((Task)Call(form, "ReadIPhoneApps"));
+            var apps = Controls(tabs.TabPages[2]).OfType<ListBox>().Single();
+            apps.SelectedIndex = 0;
+            RequireButtons(tabs.TabPages[2], true, "앱 목록", "선택한 앱 열기", "화면 캡처");
+            Controls(tabs.TabPages[2]).OfType<TextBox>().Single().Text = "없는 앱";
+            RequireButtons(tabs.TabPages[2], false, "선택한 앱 열기");
+            Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", "empty");
+            try { Finish((Task)Call(form, "RefreshIPhone")); }
+            finally { Environment.SetEnvironmentVariable("FIXTURE_IPHONE_USB", null); }
+            RequireButtons(tabs.TabPages[2], false, "앱 목록", "선택한 앱 열기", "화면 캡처");
+        }
+    }
+
+    private static IEnumerable<Control> Controls(Control parent)
+    {
+        return parent.Controls.Cast<Control>().SelectMany(child => new[] { child }.Concat(Controls(child)));
+    }
+
+    private static void RequireButtons(Control parent, bool enabled, params string[] names)
+    {
+        foreach (var name in names)
+            Require(Controls(parent).OfType<Button>().Single(button => button.Text == name).Enabled == enabled,
+                "Button '" + name + "' should be " + (enabled ? "enabled." : "disabled when nothing is selected."));
+    }
+
+    private static object Call(Dashboard form, string method, params object[] arguments)
+    {
+        return typeof(Dashboard).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(form, arguments);
+    }
+
+    private static void Field(Dashboard form, string name, object value)
+    {
+        typeof(Dashboard).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(form, value);
+    }
+
+    private static void WaitIdle(TabPage tab)
+    {
+        Pump(() => tab.Controls[0].Enabled);
+    }
+
+    private static void Finish(Task task)
+    {
+        Pump(() => task.IsCompleted);
+        task.GetAwaiter().GetResult();
+    }
+
+    private static void Pump(Func<bool> done)
+    {
+        var end = DateTime.UtcNow.AddSeconds(20);
+        do { Application.DoEvents(); Thread.Sleep(10); } while (!done() && DateTime.UtcNow < end);
+        Require(done(), "Dashboard work finished in time.");
+    }
+
     private static int PhoneFixture(string[] args)
     {
         var command = string.Join(" ", args);
         switch (command)
         {
             case "devices -l":
+                if (Environment.GetEnvironmentVariable("FIXTURE_ANDROID") == "empty") return 0;
                 Console.WriteLine("List of devices attached\r\nserial-1\tdevice model:Pixel_9\r\nlocked\tunauthorized\r\nserial-1\tdevice");
                 return 0;
             case "-s serial-1 shell input keyevent KEYCODE_HOME":

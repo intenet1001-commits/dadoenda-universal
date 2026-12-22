@@ -10,7 +10,7 @@ $testDirectory = Join-Path ([IO.Path]::GetTempPath()) ('dadoenda-verify-' + [Gui
 New-Item -ItemType Directory -Path $testDirectory | Out-Null
 $executable = Join-Path $testDirectory 'WindowsVerification.exe'
 try {
-    & $compiler /nologo /target:exe /warnaserror+ "/out:$executable" '/reference:System.Web.Extensions.dll' (Join-Path $windowsDirectory 'Devices.cs') (Join-Path $windowsDirectory 'Shortcuts.cs') (Join-Path $PSScriptRoot 'WindowsVerification.cs')
+    & $compiler /nologo /target:exe /warnaserror+ "/out:$executable" /main:WindowsVerification '/reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll' (Join-Path $windowsDirectory 'Dashboard.cs') (Join-Path $windowsDirectory 'Devices.cs') (Join-Path $windowsDirectory 'Shortcuts.cs') (Join-Path $windowsDirectory 'ShortcutEditor.cs') (Join-Path $PSScriptRoot 'WindowsVerification.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Windows verification compilation failed.' }
     & $executable
     if ($LASTEXITCODE -ne 0) { throw 'Windows verification failed.' }
