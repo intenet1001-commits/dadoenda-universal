@@ -230,7 +230,8 @@ private struct SetupWebView: NSViewRepresentable {
             Task {
                 do {
                     _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: .init())
-                    server?.message = "복사했습니다. \(app.name) 새 대화에 붙여 넣으세요."
+                    let location = agent == "claude" ? "Claude의 Code 탭" : "Codex의 로컬 프로젝트"
+                    server?.message = "복사했습니다. \(location)에서 새 대화에 붙여 넣으세요."
                 } catch {
                     server?.message = "\(app.name) 앱을 열지 못했습니다. 프롬프트는 복사했습니다."
                 }

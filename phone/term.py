@@ -97,9 +97,10 @@ def policy(device):
     return POLICY.replace("{phone}", phone_bin()).replace("{only}", _only(device))
 
 
-def task(device):
+def task(device, agent):
     if onboard.UNIVERSAL:
-        return f"다된다 유니버셜의 {device} 연결 준비를 진행해 줘."
+        from . import universal_skill
+        return f"{universal_skill.invocation(agent)} 다된다 유니버셜의 {device} 연결 준비를 진행해 줘."
     return f"{device} 테스트폰 연결 준비를 처음부터 끝까지 같이 해 줘."
 
 
@@ -155,7 +156,7 @@ def command(agent, device, bypass=False, job=None):
         if not bypass:
             args += ["-s", "danger-full-access", "-a", "on-request"]
         args += ["-c", "developer_instructions=" + json.dumps(pol, ensure_ascii=False)]
-    args += ["--", job or task(device)]
+    args += ["--", job or task(device, agent)]
     exe = onboard.which(agent)
     pre = ""
     if not exe:

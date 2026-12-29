@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from phone import cli, ios, onboard
+from phone import cli, ios, onboard, universal_skill
 
 
 SERVER = """
@@ -26,7 +26,7 @@ if os.name == "nt":
     # This fixture checks the web routes. The terminal itself requires a POSIX PTY.
     sys.modules["phone.term"] = SimpleNamespace(
         current=lambda: None, guide_request=lambda: None, stop=lambda: None,
-        DEVICES={"안드로이드": ["안드로이드"]}, AGENTS={"codex": "Codex"},
+        DEVICES={"안드로이드": ["안드로이드"]}, AGENTS={"claude": "Claude Code", "codex": "Codex"},
     )
 
 from phone import config, onboard, term, web
@@ -50,6 +50,25 @@ web.serve(port=0, open_browser=False, tab="setup")
 
 
 class UniversalOnboardingTest(unittest.TestCase):
+    def test_universal_setup_installs_both_skills_and_preserves_an_unmanaged_copy(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(Path, "home", return_value=Path(temporary)), \
+                mock.patch.object(onboard, "UNIVERSAL", True):
+            self.assertFalse(onboard.c_setup()[0])
+            onboard.f_setup()
+            self.assertTrue(onboard.c_setup()[0])
+            claude = Path(temporary) / ".claude/skills/dadoenda-universal/SKILL.md"
+            codex = Path(temporary) / ".agents/skills/dadoenda-universal/SKILL.md"
+            self.assertEqual(claude.read_text(encoding="utf-8"), codex.read_text(encoding="utf-8"))
+            self.assertIn("PHONE_UNIVERSAL_SETUP=1", claude.read_text(encoding="utf-8"))
+
+            claude.write_text("다른 스킬", encoding="utf-8")
+            codex.unlink()
+            with self.assertRaisesRegex(RuntimeError, "같은 이름의 스킬"):
+                universal_skill.install()
+            self.assertEqual(claude.read_text(encoding="utf-8"), "다른 스킬")
+            self.assertTrue(codex.is_file())
+
     def test_iphone_setup_requires_choice_and_keeps_the_selected_target(self):
         first = {"id": "first", "udid": "udid-1", "name": "second", "model": "iPhone", "transport": "wired"}
         second = {"id": "second", "udid": "udid-2", "name": "Second", "model": "iPhone", "transport": "wired"}
@@ -108,7 +127,8 @@ class UniversalOnboardingTest(unittest.TestCase):
             ready = directory / "ready"
             proc = subprocess.Popen([sys.executable, "-c", SERVER], stdin=subprocess.PIPE,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    env={**os.environ, "PHONE_UNIVERSAL_SETUP": "1",
+                                    env={**os.environ, "HOME": temporary, "USERPROFILE": temporary,
+                                         "PHONE_UNIVERSAL_SETUP": "1",
                                          "PHONE_SETUP_READY_FILE": str(ready), "PHONE_LOG_DIR": temporary,
                                          "PYTHONIOENCODING": "utf-8"})
             try:
@@ -140,21 +160,40 @@ class UniversalOnboardingTest(unittest.TestCase):
                     ("/api/state", None, False, 403),
                     ("/api/profiles/export", None, True, 404),
                     ("/api/profile", {}, True, 404),
-                    ("/api/fix-all", {}, True, 400)
+                    ("/api/fix-all", {}, True, 400),
+                    ("/api/setup/prompt", {"agent": "claude", "device": "안드로이드"}, False, 403),
+                    ("/api/setup/prompt", {"agent": "claude", "device": "안드로이드"}, True, 400),
                 ]:
                     with self.assertRaises(HTTPError) as failure:
                         request(method, body, token)
                     self.assertEqual(failure.exception.code, code)
+                    failure.exception.close()
 
                 request("/api/prefs", {"phones": "안드로이드"})
                 self.assertTrue(json.loads(request("/api/fix-all", {}))["ok"])
                 self.wait_for(lambda: (directory / "fixed").exists() and (directory / "fixed").read_text(encoding="utf-8"))
                 self.assertEqual((directory / "fixed").read_text(encoding="utf-8"), "맥,안드로이드")
                 self.wait_for(lambda: not json.loads(request("/api/state"))["checking"])
+                for agent, invocation, skill_dir in (
+                    ("claude", "/dadoenda-universal", ".claude"),
+                    ("codex", "$dadoenda-universal", ".agents"),
+                ):
+                    response = json.loads(request("/api/setup/prompt", {"agent": agent, "device": "안드로이드"}))
+                    self.assertTrue(response["ok"])
+                    self.assertIn(invocation, response["text"])
+                    self.assertIn("dadoenda-universal", response["text"])
+                    self.assertIn("SKILL.md", response["text"])
+                    self.assertIn("--only '안드로이드'", response["text"])
+                    self.assertNotIn("--only '아이폰'", response["text"])
+                    installed = directory / skill_dir / "skills/dadoenda-universal/SKILL.md"
+                    self.assertTrue(installed.read_text(encoding="utf-8").startswith("---\nname: dadoenda-universal\n"))
+
+                installed.unlink()
                 terminal = json.loads(request("/api/term/start", {
                     "agent": "codex", "device": "안드로이드", "bypass": True
                 }))
                 self.assertEqual(terminal["term"]["args"][:3], ["codex", "안드로이드", False])
+                self.assertTrue(installed.is_file())
             finally:
                 proc.stdin.close()
                 try:

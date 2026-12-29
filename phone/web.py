@@ -15,7 +15,7 @@ ASSETS = os.path.join(HERE, "assets")
 URL_FILE = os.path.join(onboard.SETUP_CACHE, "page.url")
 SETUP_POST = {
     "/api/check", "/api/check-one", "/api/later", "/api/reopen", "/api/fix", "/api/fix-all",
-    "/api/prefs", "/api/use", "/api/term/start", "/api/term/input", "/api/term/resize",
+    "/api/prefs", "/api/use", "/api/setup/prompt", "/api/term/start", "/api/term/input", "/api/term/resize",
     "/api/term/stop", "/api/ai-login", "/api/open-site", "/api/log/client",
 }
 
@@ -601,6 +601,19 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
                         return self._json({"ok": False, "error": box["err"]}, 500)
                     msg = box.get("msg")
                     return self._json({"ok": True, "msg": msg if isinstance(msg, str) else None})
+                if path == "/api/setup/prompt" and onboard.UNIVERSAL:
+                    from . import universal_skill
+                    agent, device = str(data.get("agent", "")), str(data.get("device", ""))
+                    if agent not in term.AGENTS:
+                        return self._json({"ok": False, "error": "Claude Code 또는 Codex를 선택하세요"}, 400)
+                    picked = onboard.prefs()["phones"]
+                    if not picked or picked != term.DEVICES.get(device):
+                        return self._json({"ok": False, "error": "준비할 휴대폰을 먼저 선택하세요"}, 400)
+                    try:
+                        universal_skill.install(agent)
+                    except RuntimeError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
+                    return self._json({"ok": True, "text": onboard.universal_prompt(device, agent)})
                 if path == "/api/term/start":         # 테스트 온보딩 에이전트에게 맡기기
                     agent, device = str(data.get("agent", "")), str(data.get("device", ""))
                     bypass = bool(data.get("bypass"))
@@ -610,8 +623,14 @@ def serve(port=8765, minutes=120, open_browser=True, tab="", auto_base=False):
                         picked = onboard.prefs()["phones"]
                         if not picked or picked != term.DEVICES.get(device):
                             return self._json({"ok": False, "error": "준비할 휴대폰을 먼저 선택하세요"}, 400)
-                        if agent in term.AGENTS:
-                            onboard.set_prefs(agent=agent)
+                        if agent not in term.AGENTS:
+                            return self._json({"ok": False, "error": "Claude Code 또는 Codex를 선택하세요"}, 400)
+                        from . import universal_skill
+                        try:
+                            universal_skill.install(agent)
+                        except RuntimeError as e:
+                            return self._json({"ok": False, "error": str(e)}, 409)
+                        onboard.set_prefs(agent=agent)
                         bypass = False
                     else:
                         from . import setup
