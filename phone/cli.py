@@ -258,6 +258,12 @@ def cmd_page(a):
 # ---------------- 온보딩 ----------------
 
 def cmd_setup(a):
+    from . import onboard
+
+    if onboard.UNIVERSAL:
+        from . import universal_skill
+        log(universal_skill.install())
+        return
     from . import setup
     for line in setup.install():
         log(line)

@@ -913,11 +913,17 @@ def f_figma_login():
 
 
 def c_setup():
+    if UNIVERSAL:
+        from . import universal_skill
+        return universal_skill.status()
     from . import setup
     return setup.status()
 
 
 def f_setup():
+    if UNIVERSAL:
+        from . import universal_skill
+        return universal_skill.install()
     from . import setup
     return " · ".join(setup.install(force=False))   # 앱이 깐 전역 스킬은 `phone setup`을 직접 부를 때만 바꾼다
 
@@ -1898,7 +1904,8 @@ CHECKS = [
     ("agent-desktop", "맥", "agent-desktop (맥 화면 조작)", "ai", c_agent_desktop, _cwd_root(f_agent_desktop), "", []),
     ("ad-permission", "맥", "AI의 맥 화면 조작 허용(손쉬운 사용)", "approve", c_ad_permission, f_ad_permission,
      "시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용에서 이 터미널(또는 AI 앱)을 켭니다", []),
-    ("setup", "맥", "이 맥에 설치(전역 스킬·앱 아이콘)", "ai", c_setup, f_setup, "", []),
+    ("setup", "맥", "Claude Code·Codex 스킬" if UNIVERSAL else "이 맥에 설치(전역 스킬·앱 아이콘)",
+     "ai", c_setup, f_setup, "", []),
     ("claude-cli", "AI 도구", "Claude Code(CLI)", "ai", _c_cli("claude", "Claude Code"), _f_cli("claude"), "", []),
     ("codex-cli", "AI 도구", "Codex CLI", "ai", _c_cli("codex", "Codex CLI"), _f_cli("codex"), "", []),
     ("claude-login", "AI 도구", "Claude 로그인(브라우저 인증)", "input", _c_ai_login("claude"), _f_ai_login("claude"),
@@ -1953,7 +1960,7 @@ CHECKS = [
 ]
 if UNIVERSAL:
     CHECKS = [r for r in CHECKS if r[0] not in {
-        "ocr", "setup", "profiles", "ego", "figma-mcp", "figma-login",
+        "ocr", "profiles", "ego", "figma-mcp", "figma-login",
         "agent-desktop", "ad-permission", "devtools",
         "autoblock", "stayawake", "and-settings", "and-namuh", "and-n2",
         "ios-settings", "ios-namuh", "ios-n2",
@@ -3171,12 +3178,17 @@ def agent_prompts():
     return [{"device": k, "text": v.replace("{phone}", phone)} for k, v in AGENT_PROMPTS.items()]
 
 
-def universal_prompt(device):
+def universal_prompt(device, agent=None):
+    from . import universal_skill
+
     groups = PHONES if device == "둘 다" else (device,)
     assert all(g in PHONES for g in groups)
-    cmd = "env PHONE_UNIVERSAL_SETUP=1 " + shlex.quote(os.path.join(ROOT, "bin", "phone"))
+    cmd = universal_skill.command()
+    skill = universal_skill.invocation(agent) + " " if agent else ""
     only = " ".join("--only " + shlex.quote(g) for g in ("맥", *groups))
-    return f"""다된다 유니버셜에서 사용할 {device} 연결을 준비해 줘.
+    return f"""{skill}다된다 유니버셜에서 사용할 {device} 연결을 준비해 줘.
+
+먼저 `{universal_skill.NAME}` 스킬을 사용해 줘. 목록에 안 보이면 앱에 포함된 `{universal_skill.source()}`를 읽어 줘.
 
 1. `{cmd} onboard --fix --no-page {only}`로 준비 상태를 확인하고 필요한 설치를 진행해 줘.
 2. 휴대폰에서 할 일이 남으면 `{cmd} guide <항목>`으로 유니버셜 연결 준비 화면에 사진 안내를 띄우고, 한 단계씩 안내해 줘. 안내한 뒤에는 기기를 다시 확인해 줘.

@@ -1023,10 +1023,11 @@ function renderAgent(){
     if (!text || c.dataset.key === pickedDev()) return;
     c.dataset.key = pickedDev();
     c.innerHTML = `<div class="h-head"><h2>Claude·Codex 앱에서 진행</h2>
-      <p class="muted">선택한 휴대폰의 연결 준비 지시를 복사합니다. 앱에서 새 대화에 붙여 넣어 실행하세요.</p></div>
+      <p class="muted">Claude는 Code 탭에서, Codex는 로컬 프로젝트에서 새 대화를 열고 복사한 지시를 붙여 넣으세요.</p></div>
       <div class="pr"><div class="pr-head"><b>${esc(pickedDev())}</b>
       <button class="primary" data-setup-agent="claude">Claude 앱 열고 프롬프트 복사</button>
-      <button data-setup-agent="codex">Codex 앱 열고 프롬프트 복사</button></div></div>`;
+      <button data-setup-agent="codex">Codex 앱 열고 프롬프트 복사</button></div>
+      <p class="muted" id="setupAgentStatus" role="status" hidden></p></div>`;
     return;
   }
   const list = S.prompts.map((p, i) => ({p, i})).filter(({p}) => !picked.length || picked.includes(p.device));
@@ -1063,14 +1064,28 @@ document.addEventListener("change", e => {
   seen.clear(); remember();
   api("/api/prefs", {phones: e.target.value}).then(r => { if (r.ok) { S.prefs = r.prefs; load(); } });
 });
-document.addEventListener("click", e => {
+document.addEventListener("click", async e => {
   const button = e.target.closest("[data-setup-agent]");
   if (!UNIVERSAL || !button) return;
-  const prompt = S.prompts.find(p => p.device === pickedDev());
-  if (!prompt) return;
-  const native = window.webkit?.messageHandlers?.setupAgent;
-  if (native) native.postMessage({agent: button.dataset.setupAgent, text: prompt.text});
-  else copyText(button, prompt.text);
+  const device = pickedDev(), agent = button.dataset.setupAgent, status = $("#setupAgentStatus");
+  if (!device) return;
+  button.disabled = true;
+  status.hidden = false;
+  status.textContent = "로컬 스킬을 준비하는 중…";
+  try {
+    const result = await api("/api/setup/prompt", {agent, device});
+    if (!button.isConnected || device !== pickedDev()) return;
+    if (!result.ok) { status.textContent = result.error || "로컬 스킬을 설치하지 못했습니다."; return; }
+    status.hidden = true;
+    const native = window.webkit?.messageHandlers?.setupAgent;
+    if (native) native.postMessage({agent, text: result.text});
+    else copyText(button, result.text);
+  } catch (error) {
+    status.textContent = error.message;
+    status.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
 });
 function renderSetup(){
   const all = allRows(), rows = rowsNow();
